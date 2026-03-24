@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+*.spec
+ai_project_env/
+build/
+dist/
+logs/
+data/
+*.db
+*.csv
+*.pt
+.env
