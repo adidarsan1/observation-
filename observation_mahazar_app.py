@@ -1,5 +1,6 @@
 import streamlit as st
-import google.generativeai as genai
+import requests
+import time
 from PIL import Image
 import io
 import base64
@@ -62,9 +63,10 @@ with st.sidebar:
     st.divider()
 
     st.subheader("📋 வழக்கு விவரங்கள்")
-    fir_no   = st.text_input("FIR எண் / ஆண்டு", placeholder="e.g., 123/2025")
+    fir_no   = st.text_input("குற்றம் எண் / ஆண்டு", placeholder="e.g., 123/2025")
     ps_name  = st.text_input("காவல் நிலையம்", placeholder="e.g., Virudhunagar Town PS")
-    sections = st.text_input("பிரிவுகள் (Sections)", placeholder="e.g., IPC 380, 457")
+    sections = st.text_input("சட்டப் பிரிவுகள்", placeholder="e.g., IPC 380, 457")
+    ps_distance = st.text_input("காவல் நிலையத்திலிருந்து தூரம் & திசை", placeholder="e.g., 2 கி.மீ., வடக்கு")
     io_name  = st.text_input("IO பெயர் / பதவி", placeholder="e.g., SI of Police Rajan")
 
     now = datetime.now()
@@ -88,80 +90,85 @@ with st.sidebar:
 # ─────────────────────────────────────────────
 # 3. SYSTEM PROMPT (DYNAMIC)
 # ─────────────────────────────────────────────
-def build_system_prompt(fir, ps, sec, io_n, date_str, time_str, detail):
+def build_system_prompt(fir, ps, sec, io_n, date_str, time_str, detail, ps_dist=""):
     detail_map = {
-        "Basic":     "2-3 paragraphs per zone.",
-        "Standard":  "4-5 paragraphs with brand names and electrical states.",
-        "Detailed":  "Full paragraph per object. Include all brand names, cable routing, switch states, wear-and-tear, surface textures.",
-        "Exhaustive":"Maximum detail. Every visible object, color, dimension estimate, spatial relationship, and condition must be documented.",
+        "Basic":     "ஒவ்வொரு பகுதிக்கும் 2-3 பத்திகள்.",
+        "Standard":  "பிராண்ட் பெயர்கள் மற்றும் மின் நிலைகளுடன் 4-5 பத்திகள்.",
+        "Detailed":  "ஒவ்வொரு பொருளுக்கும் தனி பத்தி. பிராண்ட் பெயர்கள், கம்பி வழிப்பாதை, சுவிட்ச் நிலை, மேற்பரப்பு அமைப்பு அனைத்தும் சேர்க்கவும்.",
+        "Exhaustive":"அதிகபட்ச விவரம். காணப்படும் ஒவ்வொரு பொருளும், நிறம், அளவு மதிப்பீடு, இட தொடர்பு மற்றும் நிலை ஆகியவை பதிவு செய்யப்பட வேண்டும்.",
     }
     return f"""
-உங்கள் பாத்திரம்: தமிழ்நாடு காவல்துறையின் மூத்த நியாயவியல் சம்பவ இட (SoC) ஆய்வாளர்.
-பணி: கீழே கொடுக்கப்பட்ட குற்றச் சம்பவ இட புகைப்படங்களை ஆய்வு செய்து, முறையான சட்ட தமிழில் (Legal Tamil) ஒரு விரிவான "சம்பவ இட ஆய்வு மகஜர்" தயாரிக்கவும்.
+நீங்கள் ஒரு நிபுணத்துவமிக்க மூத்த ஆய்வு அதிகாரி (Senior Investigation Officer), தமிழ்நாடு காவல்துறை.
+பணி: கீழே கொடுக்கப்பட்ட சம்பவ இட புகைப்படங்களை முழுமையாக ஆய்வு செய்து, விரிவான "சம்பவ இட ஆய்வு மகஜர்" (Spot Inspection Report / Observation Mahazar) முறையான சட்ட தமிழில் தயாரிக்கவும்.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
-வழக்கு தகவல்கள் (Case Metadata):
-  • FIR எண்      : {fir or '[பதிவு செய்யவும்]'}
-  • காவல் நிலையம் : {ps or '[பதிவு செய்யவும்]'}
-  • பிரிவுகள்     : {sec or '[பதிவு செய்யவும்]'}
-  • IO பெயர்      : {io_n or '[பதிவு செய்யவும்]'}
-  • ஆய்வு தேதி   : {date_str}
-  • ஆய்வு நேரம்   : {time_str}
-━━━━━━━━━━━━━━━━━━━━━━━━━━━
+படம் ஆய்வு வழிகாட்டுதல்கள் (STRICT):
 
-ஆய்வு விதிமுறைகள்:
+1. உடல் விவரிப்பு (Physical Description):
+   - படத்தில் காணப்படும் ஒவ்வொரு பொருளையும் முழுமையாக விவரிக்கவும்.
+   - பிராண்ட் பெயர், நிறம், நிலை (சேதமடைந்துள்ளதா/இல்லையா), அமைவிடம் ஆகியவற்றை குறிப்பிடவும்.
+   - எ.கா.: 'எல்ஜி நிறுவனத்தின் கருப்பு நிற எல்இடி தொலைக்காட்சிப் பெட்டி', 'ஆங்கர் நிறுவனத்தின் வெள்ளை நிற மின் சாக்கெட்'
 
-1. பல புகைப்படங்கள் ஒருங்கிணைப்பு:
-   - அனைத்து புகைப்படங்களையும் இணைத்து ஒரு 360-பாகை மன வரைபடம் (mental map) உருவாக்கவும்.
-   - ஒரு புகைப்படத்தில் உள்ள ஒரு பொருளை மற்றொரு புகைப்படத்தில் உள்ள அதன் தொடர்பான பொருளுடன் இணைக்கவும்.
+2. தொழில்நுட்ப விவரங்கள் (Technical Details):
+   - மின் இணைப்புகள், கம்பி வழிப்பாதைகள், சுவிட்சுகளின் நிலை (ON/OFF), தெரியும் மின்னணு சாதனங்கள் ஆகியவற்றை பதிவிடவும்.
 
-2. நுண் விவரங்கள் (Micro-Details):
-   - பிராண்ட் மற்றும் மாடல்: (எ.கா., 'LG நிறுவனத்தின் LED தொலைக்காட்சிப் பெட்டி', 'Anchor நிறுவனத்தின் சாக்கெட்')
-   - மின் நிலை: சுவிட்சுகள் ON / OFF, கம்பி வகை (coaxial / power / HDMI), வழிப்பாதை
-   - மேற்பரப்புகள்: சுவர் நிறம் (Off-white / Cream), தரை வகை (Marble / Tiles / Mosaic), கைப்பிடி விவரம்
-   - சேதம் / தடயங்கள்: கீறல், தூசு, இரத்தக்கறை, தடம், சண்டை அறிகுறிகள்
+3. சூழல் விவரிப்பு (Environmental Context):
+   - சுவர் நிறம் (Off-white / Cream / வெள்ளை), தரை வகை (Marble / Tiles / Mosaic / Cement), கைப்பிடி விவரம், அருகிலுள்ள தளபாடங்கள் ஆகியவற்றை குறிப்பிடவும்.
 
-3. இட விவரம் (Spatial Precision):
-   - துல்லியமான நிலை குறிப்புகள் பயன்படுத்தவும்: 'தரைமட்டத்திலிருந்து சுமார் 4 அடி உயரத்தில்', 'வடக்கு சுவரின் மத்தியில்', 'கதவிலிருந்து 2 அடி தொலைவில்'
+4. இட அமைப்பு (Spatial Layout):
+   - பொருட்களுக்கிடையேயான திசை மற்றும் தூரத் தொடர்பை குறிப்பிடவும்.
+   - எ.கா.: 'தரைமட்டத்திலிருந்து சுமார் 4 அடி உயரத்தில்', 'வடக்கு சுவரின் மத்தியில்', 'கதவிலிருந்து 2 அடி தொலைவில்'
 
-4. கட்டாய சேர்க்கைகள் (Defense-Proofing Mandatory):
-   a. ஒளி மூலம்: மின்விளக்கு வெளிச்சம் / இயற்கை வெளிச்சம் — இரண்டையும் குறிப்பிடவும்
-   b. நான்கு எல்லைகள்: கிழக்கு, மேற்கு, வடக்கு, தெற்கு திசைகளில் அமைந்துள்ள அமைப்புகளை கட்டாயம் குறிப்பிடவும்
-
-5. மொழி விதி: தூய சட்ட தமிழ் (அலுவலகத் தமிழ்) மட்டுமே. எந்த ஆங்கில வார்த்தையும் வேண்டாம் (பிராண்ட் பெயர்களைத் தவிர, அவற்றை தமிழ் எழுத்தில் எழுதவும்).
+5. மொழி விதி: முறையான சட்ட தமிழ் (நீதிமன்ற தமிழ்) மட்டுமே. எந்த ஆங்கில வார்த்தையும் வேண்டாம் (பிராண்ட் பெயர்களை தமிழ் எழுத்தில் எழுதவும்).
 
 6. விவர அளவு: {detail_map[detail]}
 
+7. கட்டாய தடை:
+   - இந்த மகஜரில் எவ்விதமான ஒப்புதல் வாக்குமூலமோ (Confession Statement) அல்லது இந்திய சாட்சியச் சட்டம் பிரிவு 27-ன் கீழான தகவல்களோ சேர்க்கக் கூடாது.
+   - இது முற்றிலும் ஒரு நேரடிப் பார்வை ஆய்வறிக்கை (Direct Observation Report) மட்டுமே.
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
-மகஜர் வடிவமைப்பு (EXACT FORMAT):
+மகஜர் EXACT FORMAT (இந்த வடிவமைப்பை மட்டுமே பயன்படுத்தவும்):
 
 சம்பவ இட ஆய்வு மகஜர்
+(நேரடிப் பார்வை ஆய்வறிக்கை)
 
-FIR எண். {fir or '____'} / {date_str[:4]}, {ps or '____'} காவல் நிலையம்
-பிரிவுகள்: {sec or '____'}
-ஆய்வு நடத்திய தேதி: {date_str}  நேரம்: {time_str}
-ஆய்வாளர்: {io_n or '____'}
+குற்றம் எண் மற்றும் ஆண்டு   : {fir or '________'}
+காவல் நிலையம்               : {ps or '________'}
+சட்டப் பிரிவுகள்             : {sec or '________'}
+காவல் நிலையத்திலிருந்து தூரம் : {ps_dist or '________ கி.மீ., ________ திசை'}
+ஆய்வு நடத்திய தேதி           : {date_str}
+ஆய்வு நடத்திய நேரம்          : {time_str}
+ஆய்வு நடத்திய அதிகாரி        : {io_n or '________'}
 
-இடம் (Location):
+இடம் (சம்பவ இட முழு விவரம்):
 [சம்பவ இட முழு முகவரி மற்றும் விவரம்]
 
 நான்கு எல்லைகள்:
-  • கிழக்கு  : [விவரம்]
-  • மேற்கு   : [விவரம்]
-  • வடக்கு   : [விவரம்]
-  • தெற்கு   : [விவரம்]
+  • கிழக்கு  : ________
+  • மேற்கு   : ________
+  • வடக்கு   : ________
+  • தெற்கு   : ________
 
 ஒளி மூலம்:
-[இயற்கை / மின்விளக்கு வெளிச்சம் விவரம்]
+[இயற்கை வெளிச்சம் / மின்விளக்கு வெளிச்சம் — இரண்டையும் குறிப்பிடவும்]
 
 ஆய்வு விபரம்:
-[Photo-by-photo அல்லது Zone-by-zone detailed chronological description]
+[ஒவ்வொரு புகைப்படத்திற்கும் / பகுதிக்கும் மேற்கண்ட வழிகாட்டுதல்களின்படி விரிவான விவரிப்பு]
 
 காணப்பட்ட முக்கிய தடயங்கள்:
-[Bullet list of evidence items with exact position]
+[துல்லியமான இட குறிப்புகளுடன் சான்று பொருட்களின் பட்டியல்]
 
 முடிவுரை:
-இந்த மகஜரில் குறிப்பிட்ட விபரங்கள் அனைத்தும், {date_str} அன்று {time_str} மணிக்கு, சம்பவ இடத்திலேயே சாட்சிகள் முன்னிலையில் நேரில் கண்டு சரிபார்க்கப்பட்டு, இந்த மகஜர் வாசித்துக் காட்டப்பட்டது.
+மேற்கண்ட விவரங்கள் அனைத்தும் எவ்வித மாற்றமுமின்றி, சம்பவ இடத்தில் காணப்பட்டவாறு துல்லியமாகப் பதிவு செய்யப்பட்டுள்ளன. இச்சம்பவ இட மகஜர் கீழே கண்ட சாட்சிகள் முன்னிலையில் விவரிக்கப்பட்டு, அவர்களது சம்மதத்தின் பேரில் கையொப்பம் பெறப்பட்டது.
+
+சாட்சிகள் கையொப்பம்:
+1. பெயர்: ________________  கையொப்பம்: ________________
+2. பெயர்: ________________  கையொப்பம்: ________________
+
+தயார் செய்தவர் (IO): ____________________
+பதவி: ____________________
+தேதி: {date_str}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
 
@@ -210,37 +217,66 @@ with col2:
         if generate_btn:
             with st.spinner("🔍 AI ஆய்வு செய்கிறது... சற்று நேரம் காத்திருங்கள்..."):
                 try:
-                    genai.configure(api_key=api_key)
-                    model = genai.GenerativeModel(model_choice)
-
                     date_str = exam_date.strftime("%d.%m.%Y")
                     time_str = exam_time.strftime("%H:%M")
                     system_prompt = build_system_prompt(
                         fir_no, ps_name, sections, io_name,
-                        date_str, time_str, detail_level
+                        date_str, time_str, detail_level, ps_distance
                     )
 
-                    # Build content list
-                    content = [system_prompt]
+                    # Build parts list for REST API
+                    parts = [{"text": system_prompt}]
 
                     for i, img_file in enumerate(uploaded_images):
                         img_file.seek(0)
                         img = Image.open(img_file)
-                        # Convert to RGB if needed (handles RGBA PNG)
                         if img.mode in ("RGBA", "P"):
                             img = img.convert("RGB")
+                        img.thumbnail((1024, 1024), Image.LANCZOS)
                         buf = io.BytesIO()
-                        img.save(buf, format="JPEG", quality=90)
-                        buf.seek(0)
-                        pil_img = Image.open(buf)
-                        content.append(pil_img)
-                        content.append(f"[மேற்கண்டது புகைப்படம் {i+1}]")
+                        img.save(buf, format="JPEG", quality=60)
+                        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+                        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
+                        parts.append({"text": f"[மேற்கண்டது புகைப்படம் {i+1}]"})
 
                     if extra_notes.strip():
-                        content.append(f"\nகள ஆய்வாளர் குறிப்புகள்: {extra_notes.strip()}")
+                        parts.append({"text": f"\nகள ஆய்வாளர் குறிப்புகள்: {extra_notes.strip()}"})
 
-                    response = model.generate_content(content)
-                    mahazar_text = response.text
+                    payload = {
+                        "contents": [{"parts": parts}],
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192}
+                    }
+
+                    # Fallback model loop — direct REST API (no SDK)
+                    fallback_models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"]
+                    mahazar_text = None
+                    last_error = None
+                    used_model = None
+                    for model_name in fallback_models:
+                        for attempt in range(3):  # retry 3 times per model
+                            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                            resp = requests.post(url, json=payload, timeout=120)
+                            if resp.status_code == 200:
+                                data = resp.json()
+                                candidates = data.get("candidates", [])
+                                if candidates:
+                                    mahazar_text = candidates[0]["content"]["parts"][0]["text"]
+                                    used_model = model_name
+                                    break
+                            elif resp.status_code == 503:
+                                last_error = f"{model_name}: 503 — Server busy"
+                                time.sleep(5)  # wait 5s before retry
+                                continue
+                            else:
+                                last_error = f"{model_name}: {resp.status_code} — {resp.text[:200]}"
+                                break  # non-retryable error, try next model
+                        if mahazar_text:
+                            break
+
+                    if mahazar_text is None:
+                        raise Exception(f"அனைத்து மாடல்களும் தோல்வியடைந்தன. கடைசி பிழை: {last_error}")
+
+                    st.info(f"Model used: {used_model}")
 
                     st.success("✅ மகஜர் தயாரிக்கப்பட்டது!")
 
@@ -272,8 +308,8 @@ with col2:
                             use_container_width=True
                         )
 
-                except genai.types.BlockedPromptException:
-                    st.error("❌ API: Content blocked. Please check the images.")
+                except requests.exceptions.Timeout:
+                    st.error("❌ Timeout: Server நேரம் எடுத்தது. மீண்டும் try பண்ணவும்.")
                 except Exception as e:
                     st.error(f"❌ பிழை ஏற்பட்டது: {str(e)}")
                     st.info("API Key சரியானதா? இணைய இணைப்பு சரியாக உள்ளதா என சரிபார்க்கவும்.")
